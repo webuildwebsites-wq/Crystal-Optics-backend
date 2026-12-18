@@ -137,7 +137,7 @@ app.use(limiter);
 try {
   app.get("/", (req, res) => {
     res.json({
-      message: "DigiOptics Wholesale Server is running on port " + (process.env.PORT || 8086),
+      message: "DigiOptics Wholesale ( CRYSTAL OPTICS ) Server is running on port " + (process.env.PORT || 8086),
       error: false,
       success: true,
     })
