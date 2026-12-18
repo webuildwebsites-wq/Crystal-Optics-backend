@@ -1,0 +1,52 @@
+{
+  "name": "visualeyes",
+  "version": "1.0.0",
+  "description": "",
+  "license": "ISC",
+  "author": "",
+  "type": "module",
+  "main": "index.js",
+  "scripts": {
+    "start": "nodemon index.js",
+    "dev": "nodemon index.js",
+    "setup": "node scripts/setup.js",
+    "create-superadmin": "node scripts/createSuperAdmin.js",
+    "seed-brands": "node scripts/seedBrandsCategories.js",
+    "seed-dropdowns": "node scripts/seedCustomerDropdowns.js",
+    "seed-roles-departments": "node scripts/seedRolesAndDepartments.js",
+    "update-employee-type-order": "node scripts/updateEmployeeTypeOrder.js",
+    "seed-excel": "node scripts/seedExcelData.js",
+    "seed-digi-products": "node scripts/seedDigiProducts.js",
+    "allocate-batches": "node scripts/allocateBatchesForInventory.js",
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "dependencies": {
+    "@google-cloud/storage": "^8.4.0",
+    "@sparticuz/chromium": "^132.0.0",
+    "axios": "^1.19.0",
+    "bcryptjs": "^3.0.3",
+    "compression": "^1.8.1",
+    "cookie-parser": "^1.4.7",
+    "cors": "^2.8.5",
+    "dotenv": "^17.3.1",
+    "exceljs": "^3.4.0",
+    "express": "^5.2.1",
+    "express-rate-limit": "^8.7.5",
+    "helmet": "^8.1.0",
+    "hpp": "^0.2.3",
+    "jsonwebtoken": "^9.0.3",
+    "mongoose": "^9.1.4",
+    "morgan": "^1.10.1",
+    "multer": "^2.0.2",
+    "nodemailer": "^10.3.0",
+    "nodemon": "^3.1.14",
+    "p-queue": "^9.3.3",
+    "puppeteer-core": "^25.4.0",
+    "qrcode": "^1.5.4",
+    "uuid": "^13.0.0",
+    "xlsx": "^0.18.5"
+  },
+  "allowScripts": {
+    "fsevents@2.3.3": true
+  }
+}
