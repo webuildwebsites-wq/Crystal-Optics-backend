@@ -611,15 +611,22 @@ export async function getProductCoatingsService({ brand, category, tenantId } = 
   ]);
 }
 
-export async function getProductNamesService({ brand, category, search = "", limit = 100, page = 1, tenantId, customerId } = {}) {
-  const filter = { productName: { $nin: [null, ""] } };
-  if (tenantId) filter.tenantId = tenantId;
-  if (brand?.trim()) filter.brand = { $regex: `^${brand.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, $options: "i" };
-  if (category?.trim()) filter.category = { $regex: `^${category.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, $options: "i" };
+const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-  const trimmedSearch = search?.trim();
+export async function getProductNamesService({ brand, category, search = "", limit = 100, page = 1, tenantId, customerId } = {}) {
+  const normalizedTenantId = tenantId ? String(tenantId).trim().toUpperCase() : "";
+  const parsedPage = Math.max(1, parseInt(page, 10) || 1);
+  const parsedLimit = Math.max(1, parseInt(limit, 10) || 100);
+  const skip = (parsedPage - 1) * parsedLimit;
+  const trimmedSearch = (search || "").trim();
+
+  const filter = { productName: { $nin: [null, ""] } };
+  if (normalizedTenantId) filter.tenantId = normalizedTenantId;
+  if (brand?.trim()) filter.brand = { $regex: `^${escapeRegex(brand.trim())}$`, $options: "i" };
+  if (category?.trim()) filter.category = { $regex: `^${escapeRegex(category.trim())}$`, $options: "i" };
+
   if (trimmedSearch) {
-    const escaped = trimmedSearch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const escaped = escapeRegex(trimmedSearch);
     const searchRegex = { $regex: escaped, $options: "i" };
 
     const tokens = trimmedSearch.split(/\s+/).filter(Boolean);
@@ -627,8 +634,7 @@ export async function getProductNamesService({ brand, category, search = "", lim
       filter.$and = [
         ...(filter.$and || []),
         ...tokens.map((token) => {
-          const tokenEscaped = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-          const tokenRegex = { $regex: tokenEscaped, $options: "i" };
+          const tokenRegex = { $regex: escapeRegex(token), $options: "i" };
           return {
             $or: [
               { productCode: tokenRegex },
@@ -649,19 +655,78 @@ export async function getProductNamesService({ brand, category, search = "", lim
     }
   }
 
-  const skip = (parseInt(page) - 1) * parseInt(limit);
-  const total = await DigiProduct.countDocuments(filter);
-
-  const rawData = await DigiProduct.find(filter, {
+  const productProjection = {
     _id: 1, productCode: 1, productName: 1, brand: 1, category: 1, coating: 1,
     expiry: 1, disposability: 1,
     price: 1, sellingPrice: 1, buyingPrice: 1, mrp: 1, gst: 1, qty: 1, createdAt: 1, updatedAt: 1, __v: 1,
-  }).sort({ productName: 1 }).skip(skip).limit(parseInt(limit)).lean();
+  };
+
+  let rawData = [];
+  let total = 0;
+
+  if (!trimmedSearch) {
+    [rawData, total] = await Promise.all([
+      DigiProduct.find(filter, productProjection)
+        .sort({ productName: 1 })
+        .skip(skip)
+        .limit(parsedLimit)
+        .lean(),
+      DigiProduct.countDocuments(filter),
+    ]);
+  } else {
+    const escapedSearch = escapeRegex(trimmedSearch);
+    const lowerSearch = trimmedSearch.toLowerCase();
+    const posExpr = { $indexOfCP: [{ $toLower: "$productName" }, lowerSearch] };
+
+    const [facetResult] = await DigiProduct.aggregate([
+      { $match: filter },
+      {
+        $addFields: {
+          _matchRank: {
+            $switch: {
+              branches: [
+                {
+                  case: { $regexMatch: { input: "$productName", regex: `^${escapedSearch}$`, options: "i" } },
+                  then: 0,
+                },
+                {
+                  case: { $regexMatch: { input: "$productName", regex: `^${escapedSearch}`, options: "i" } },
+                  then: 1,
+                },
+                {
+                  case: { $regexMatch: { input: "$productName", regex: `(?:^|[\\s\\-_/.,(])${escapedSearch}`, options: "i" } },
+                  then: 2,
+                },
+              ],
+              default: 3,
+            },
+          },
+          _matchPos: {
+            $cond: [{ $gte: [posExpr, 0] }, posExpr, 999999],
+          },
+        },
+      },
+      { $sort: { _matchRank: 1, _matchPos: 1, productName: 1 } },
+      {
+        $facet: {
+          data: [
+            { $skip: skip },
+            { $limit: parsedLimit },
+            { $project: productProjection },
+          ],
+          totalCount: [{ $count: "count" }],
+        },
+      },
+    ]);
+
+    rawData = facetResult?.data || [];
+    total = facetResult?.totalCount?.[0]?.count || 0;
+  }
 
   // Single batched query for customer-specific prices (no N+1)
   const customerPriceMap = customerId && rawData.length > 0
     ? await getCustomerPriceMap({
-        tenantId,
+        tenantId: normalizedTenantId || tenantId,
         customerId,
         productIds: rawData.map(item => item._id),
       })
@@ -687,9 +752,9 @@ export async function getProductNamesService({ brand, category, search = "", lim
     data,
     pagination: {
       total,
-      page: parseInt(page),
-      limit: parseInt(limit),
-      totalPages: Math.ceil(total / parseInt(limit)),
+      page: parsedPage,
+      limit: parsedLimit,
+      totalPages: Math.ceil(total / parsedLimit),
     },
   };
 }
