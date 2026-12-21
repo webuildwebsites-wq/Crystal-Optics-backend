@@ -18,6 +18,11 @@ import { generateLowStockExcel } from "../../../../Utils/excel/generateLowStockE
 import { generatePurchaseOrderExcel } from "../../../../Utils/excel/generatePurchaseOrderExcel.js";
 import { invalidatePDFs } from "../../../services/pdfStorageService.js";
 import { applyPurchaseToVendorLedger } from "../../Purchase/purchase.controller.js";
+import {
+    canUserEditOrderPrice,
+    getCustomerPriceMap,
+    upsertCustomerProductPrices,
+} from "../../../services/order/orderPricing.service.js";
 
 const sendLowStockAlerts = async ({ orders, productMap, customerName, orderNumber }) => {
     try {
@@ -885,11 +890,20 @@ export const createBulkOrder = async (req, res) => {
             }
         }
 
-        const products = await DigiProduct.find({ _id: { $in: allProductIds } }).lean();
+        const uniqueProductIds = [...new Set(allProductIds)];
+        const [products, customerPriceMap, canEditOrderPrice] = await Promise.all([
+            DigiProduct.find({ _id: { $in: allProductIds } }).lean(),
+            getCustomerPriceMap({
+                tenantId: req.user.tenantId,
+                customerId: customer._id,
+                productIds: uniqueProductIds,
+            }),
+            canUserEditOrderPrice(req.user, req.user.tenantId),
+        ]);
+
         const productMap = {};
         products.forEach((p) => { productMap[p._id.toString()] = p; });
 
-        const uniqueProductIds = [...new Set(allProductIds)];
         const foundIds         = products.map((p) => p._id.toString());
         const missingProducts  = uniqueProductIds.filter((id) => !foundIds.includes(id));
 
@@ -897,7 +911,13 @@ export const createBulkOrder = async (req, res) => {
             return sendErrorResponse(res, 404, "PRODUCT_NOT_FOUND", `Products not found: ${missingProducts.join(", ")}`);
         }
 
+        const permanentPriceUpdates = [];
+
         for (const order of orders) {
+            if (!order.orderNumber) {
+                order.orderNumber = generateOrderNumber();
+            }
+
             for (const item of order.items) {
                 const product = item.productId ? productMap[item.productId.toString()] : null;
 
@@ -936,6 +956,19 @@ export const createBulkOrder = async (req, res) => {
                     });
                 }
 
+                const customCustomerEntry = item.productId
+                    ? customerPriceMap.get(item.productId.toString())
+                    : undefined;
+                const hasCustomCustomerPrice = customCustomerEntry !== undefined;
+
+                const effectiveProductSelling = product?.sellingPrice != null && Number(product.sellingPrice) > 0
+                    ? Number(product.sellingPrice)
+                    : Number(product?.price || 0);
+                const effectiveProductBuying = Number(product?.buyingPrice != null ? product.buyingPrice : (product?.price || 0));
+
+                let batchSellingPrice = 0;
+                let batchBuyingPrice = 0;
+
                 if (batchDoc) {
                     item.batchId = batchDoc._id;
                     item.batchNumber = batchDoc.batchNumber;
@@ -944,110 +977,102 @@ export const createBulkOrder = async (req, res) => {
                     const hasBatchCost = batchDoc.costPrice != null && Number(batchDoc.costPrice) > 0;
                     const hasBatchBuying = batchDoc.buyingPrice != null && Number(batchDoc.buyingPrice) > 0;
 
-                    const batchSellingPrice = hasBatchSelling
+                    batchSellingPrice = hasBatchSelling
                         ? Number(batchDoc.sellingPrice)
                         : (hasBatchCost
                             ? Number(batchDoc.costPrice)
                             : (hasBatchBuying
                                 ? Number(batchDoc.buyingPrice)
-                                : Number(product?.sellingPrice != null ? product.sellingPrice : (product?.price || 0))));
+                                : effectiveProductSelling));
 
-                    const batchBuyingPrice = hasBatchBuying
+                    batchBuyingPrice = hasBatchBuying
                         ? Number(batchDoc.buyingPrice)
                         : (hasBatchCost
                             ? Number(batchDoc.costPrice)
                             : (hasBatchSelling
                                 ? Number(batchDoc.sellingPrice)
-                                : Number(product?.buyingPrice != null ? product.buyingPrice : (product?.price || 0))));
+                                : effectiveProductBuying));
+                }
 
-                    const effectiveProductSelling = product?.sellingPrice != null && Number(product.sellingPrice) > 0
-                        ? Number(product.sellingPrice)
-                        : Number(product?.price || 0);
-                    const effectiveProductBuying = Number(product?.buyingPrice != null ? product.buyingPrice : (product?.price || 0));
+                // Customer-specific permanently updated price overrides default batch/product price
+                const effectiveDefaultSelling = hasCustomCustomerPrice
+                    ? Number(customCustomerEntry.price)
+                    : (batchSellingPrice || effectiveProductSelling || 0);
 
-                    const minAllowedSelling = batchSellingPrice || effectiveProductSelling || 0;
-                    if (item.price == null || Number(item.price) <= 0) {
-                        item.price = minAllowedSelling;
-                    } else {
-                        item.price = Number(item.price);
-                        if (minAllowedSelling > 0 && item.price < minAllowedSelling) {
-                            return sendErrorResponse(
-                                res,
-                                400,
-                                "PRICE_DECREASE_NOT_ALLOWED",
-                                `Selling price for "${product?.productName || item.itemName || 'Item'}" cannot be decreased below original base price (₹${minAllowedSelling})`
-                            );
-                        }
-                    }
+                const priceUpdateMode = (item.priceUpdateMode || "").toString().trim().toUpperCase();
+                const wantsPermanentUpdate = priceUpdateMode === "PERMANENT";
 
-                    if (item.sellingPrice == null || Number(item.sellingPrice) <= 0) {
-                        item.sellingPrice = item.price;
-                    } else {
-                        item.sellingPrice = Number(item.sellingPrice);
-                        if (minAllowedSelling > 0 && item.sellingPrice < minAllowedSelling) {
-                            return sendErrorResponse(
-                                res,
-                                400,
-                                "PRICE_DECREASE_NOT_ALLOWED",
-                                `Selling price for "${product?.productName || item.itemName || 'Item'}" cannot be decreased below original base price (₹${minAllowedSelling})`
-                            );
-                        }
-                    }
+                const hasSubmittedPrice = item.price !== undefined && item.price !== null && item.price !== "";
+                const submittedPrice = hasSubmittedPrice ? Number(item.price) : effectiveDefaultSelling;
 
-                    if (item.buyingPrice == null || Number(item.buyingPrice) <= 0) {
-                        item.buyingPrice = effectiveProductBuying || batchBuyingPrice || 0;
-                    } else {
-                        item.buyingPrice = Number(item.buyingPrice);
-                    }
+                if (!Number.isFinite(submittedPrice) || submittedPrice < 0) {
+                    return sendErrorResponse(
+                        res,
+                        400,
+                        "INVALID_PRICE",
+                        `Invalid selling price for "${product?.productName || item.itemName || "Item"}"`
+                    );
+                }
 
-                    if (item.mrp == null || Number(item.mrp) <= 0) {
-                        item.mrp = Number(product?.mrp || batchDoc.mrp || 0);
-                    } else {
-                        item.mrp = Number(item.mrp);
-                    }
+                const hasSubmittedSellingPrice = item.sellingPrice !== undefined && item.sellingPrice !== null && item.sellingPrice !== "";
+                const submittedSellingPrice = hasSubmittedSellingPrice ? Number(item.sellingPrice) : submittedPrice;
+
+                if (!Number.isFinite(submittedSellingPrice) || submittedSellingPrice < 0) {
+                    return sendErrorResponse(
+                        res,
+                        400,
+                        "INVALID_PRICE",
+                        `Invalid selling price for "${product?.productName || item.itemName || "Item"}"`
+                    );
+                }
+
+                const priceChanged = effectiveDefaultSelling > 0
+                    ? Math.abs(submittedPrice - effectiveDefaultSelling) > 0.001
+                    : (hasSubmittedPrice && submittedPrice !== 0);
+                const sellingChanged = effectiveDefaultSelling > 0
+                    ? Math.abs(submittedSellingPrice - effectiveDefaultSelling) > 0.001
+                    : (hasSubmittedSellingPrice && submittedSellingPrice !== 0);
+
+                // Strictly enforce RBAC for editing prices during order creation
+                if ((priceChanged || sellingChanged || wantsPermanentUpdate) && !canEditOrderPrice) {
+                    return sendErrorResponse(
+                        res,
+                        403,
+                        "PRICE_EDIT_NOT_ALLOWED",
+                        `You do not have permission to edit product prices during order creation for "${product?.productName || item.itemName || "Item"}"`
+                    );
+                }
+
+                // Resolve final price: use submitted price if provided (or if allowed to edit to 0), otherwise default
+                const finalPrice = hasSubmittedPrice
+                    ? (canEditOrderPrice ? submittedPrice : (submittedPrice > 0 ? submittedPrice : effectiveDefaultSelling))
+                    : effectiveDefaultSelling;
+
+                item.price = finalPrice;
+                item.sellingPrice = finalPrice;
+
+                if (wantsPermanentUpdate && item.productId) {
+                    permanentPriceUpdates.push({
+                        productId: item.productId,
+                        price: finalPrice,
+                        orderNumber: order.orderNumber,
+                    });
+                }
+
+                // Strip transient price-edit metadata so order documents stay clean
+                delete item.priceUpdateMode;
+                delete item.priceEdited;
+
+                if (item.buyingPrice == null || Number(item.buyingPrice) <= 0) {
+                    item.buyingPrice = effectiveProductBuying || batchBuyingPrice || 0;
                 } else {
-                    const effectiveProductSelling = product?.sellingPrice != null && Number(product.sellingPrice) > 0
-                        ? Number(product.sellingPrice)
-                        : Number(product?.price || 0);
-                    const effectiveProductBuying = Number(product?.buyingPrice != null ? product.buyingPrice : (product?.price || 0));
+                    item.buyingPrice = Number(item.buyingPrice);
+                }
 
-                    const minAllowedSelling = effectiveProductSelling || 0;
-                    if (item.price == null || Number(item.price) <= 0) {
-                        item.price = minAllowedSelling;
-                    } else {
-                        item.price = Number(item.price);
-                        if (minAllowedSelling > 0 && item.price < minAllowedSelling) {
-                            return sendErrorResponse(
-                                res,
-                                400,
-                                "PRICE_DECREASE_NOT_ALLOWED",
-                                `Selling price for "${product?.productName || item.itemName || 'Item'}" cannot be decreased below original base price (₹${minAllowedSelling})`
-                            );
-                        }
-                    }
-                    if (item.sellingPrice == null || Number(item.sellingPrice) <= 0) {
-                        item.sellingPrice = item.price;
-                    } else {
-                        item.sellingPrice = Number(item.sellingPrice);
-                        if (minAllowedSelling > 0 && item.sellingPrice < minAllowedSelling) {
-                            return sendErrorResponse(
-                                res,
-                                400,
-                                "PRICE_DECREASE_NOT_ALLOWED",
-                                `Selling price for "${product?.productName || item.itemName || 'Item'}" cannot be decreased below original base price (₹${minAllowedSelling})`
-                            );
-                        }
-                    }
-                    if (item.buyingPrice == null || Number(item.buyingPrice) <= 0) {
-                        item.buyingPrice = effectiveProductBuying;
-                    } else {
-                        item.buyingPrice = Number(item.buyingPrice);
-                    }
-                    if (item.mrp == null || Number(item.mrp) <= 0) {
-                        item.mrp = Number(product?.mrp || 0);
-                    } else {
-                        item.mrp = Number(item.mrp);
-                    }
+                if (item.mrp == null || Number(item.mrp) <= 0) {
+                    item.mrp = Number(product?.mrp || batchDoc?.mrp || 0);
+                } else {
+                    item.mrp = Number(item.mrp);
                 }
 
                 item.mrp      = item.mrp    ?? product?.mrp   ?? 0;
@@ -1146,6 +1171,17 @@ export const createBulkOrder = async (req, res) => {
             otherCharges:    Number(otherCharges    || 0),
             tenantId:        req.user.tenantId,
         });
+
+        // Persist permanent customer-specific product prices (only for this customer & future orders;
+        // global product price and past saved orders remain untouched).
+        if (permanentPriceUpdates.length > 0) {
+            await upsertCustomerProductPrices({
+                tenantId: req.user.tenantId,
+                customerId: customer._id,
+                updates: permanentPriceUpdates,
+                user: req.user,
+            }).catch(err => console.error("Customer product price upsert error:", err.message));
+        }
 
         if (!isDraft) {
             await applyOrderToCustomerCreditAndLedger({
@@ -1415,8 +1451,10 @@ export const updateBulkDraftOrder = async (req, res) => {
 
         const canUpdate = bulkOrder.orders.every(o => ["Draft", "Submitted"].includes(o.status));
         if (!canUpdate) {
-            return sendErrorResponse(res, 400, "INVALID_STATUS", "Only Draft or Submitted orders can be updateddd");
+            return sendErrorResponse(res, 400, "INVALID_STATUS", "Only Draft or Submitted orders can be updated");
         }
+
+        const isDraftOrder = bulkOrder.orders.every(o => o.status === "Draft");
 
         if (customerShipToId) {
             const customer = await Customer.findOne({ _id: bulkOrder.customer.customerId, tenantId: req.user.tenantId }).lean();
@@ -1432,43 +1470,134 @@ export const updateBulkDraftOrder = async (req, res) => {
             }
         }
 
+        const permanentPriceUpdates = [];
+
         if (Array.isArray(orders) && orders.length > 0) {
-            const allProductIds = orders
-                .flatMap(o => o.items || [])
-                .filter(item => item.productId)
-                .map(item => item.productId.toString());
+            const allProductIds = [...new Set(
+                orders
+                    .flatMap(o => o.items || [])
+                    .filter(item => item.productId && mongoose.Types.ObjectId.isValid(item.productId))
+                    .map(item => item.productId.toString())
+            )];
 
-            let productMap = {};
-            if (allProductIds.length > 0) {
-                const products = await DigiProduct.find({ _id: { $in: allProductIds } }).lean();
-                productMap = Object.fromEntries(products.map(p => [p._id.toString(), p]));
-            }
+            const [products, customerPriceMap, canEditOrderPrice] = await Promise.all([
+                allProductIds.length > 0
+                    ? DigiProduct.find({ _id: { $in: allProductIds } }).lean()
+                    : Promise.resolve([]),
+                allProductIds.length > 0
+                    ? getCustomerPriceMap({
+                        tenantId: req.user.tenantId,
+                        customerId: bulkOrder.customer.customerId,
+                        productIds: allProductIds,
+                    })
+                    : Promise.resolve(new Map()),
+                canUserEditOrderPrice(req.user, req.user.tenantId),
+            ]);
 
-            bulkOrder.orders = orders.map(incomingOrder => {
+            const productMap = Object.fromEntries(products.map(p => [p._id.toString(), p]));
+            const nextOrders = [];
+
+            for (const incomingOrder of orders) {
                 const existing = bulkOrder.orders.find(o => o.orderNumber === incomingOrder.orderNumber);
-                const items = (incomingOrder.items || []).map(item => {
-                    const product = productMap[item.productId?.toString()];
-                    return {
-                        ...(item),
+                const resolvedOrderNumber = existing?.orderNumber || incomingOrder.orderNumber || generateOrderNumber();
+                const existingItems = existing?.items || [];
+                const nextItems = [];
+
+                for (let idx = 0; idx < (incomingOrder.items || []).length; idx++) {
+                    const item = { ...(incomingOrder.items[idx] || {}) };
+                    const product = item.productId ? productMap[item.productId.toString()] : null;
+
+                    const matchingExisting = existingItems.find(
+                        ei => ei.productId && item.productId && ei.productId.toString() === item.productId.toString()
+                    ) || existingItems[idx];
+
+                    const customCustomerEntry = item.productId
+                        ? customerPriceMap.get(item.productId.toString())
+                        : undefined;
+                    const effectiveProductSelling = product?.sellingPrice != null && Number(product.sellingPrice) > 0
+                        ? Number(product.sellingPrice)
+                        : Number(product?.price || 0);
+                    const baselinePrice = matchingExisting?.price != null
+                        ? Number(matchingExisting.price)
+                        : (customCustomerEntry !== undefined ? Number(customCustomerEntry.price) : effectiveProductSelling);
+
+                    const priceUpdateMode = (item.priceUpdateMode || "").toString().trim().toUpperCase();
+                    const wantsPermanentUpdate = priceUpdateMode === "PERMANENT";
+
+                    const hasSubmittedPrice = item.price !== undefined && item.price !== null && item.price !== "";
+                    const submittedPrice = hasSubmittedPrice ? Number(item.price) : baselinePrice;
+
+                    if (!Number.isFinite(submittedPrice) || submittedPrice < 0) {
+                        return sendErrorResponse(
+                            res,
+                            400,
+                            "INVALID_PRICE",
+                            `Invalid selling price for "${product?.productName || item.itemName || "Item"}"`
+                        );
+                    }
+
+                    const priceChanged = baselinePrice > 0
+                        ? Math.abs(submittedPrice - baselinePrice) > 0.001
+                        : (hasSubmittedPrice && submittedPrice !== 0);
+
+                    if (priceChanged || wantsPermanentUpdate) {
+                        if (!isDraftOrder) {
+                            return sendErrorResponse(
+                                res,
+                                403,
+                                "PRICE_EDIT_ONLY_FOR_DRAFT",
+                                `Price can only be edited during order creation or on Draft orders`
+                            );
+                        }
+                        if (!canEditOrderPrice) {
+                            return sendErrorResponse(
+                                res,
+                                403,
+                                "PRICE_EDIT_NOT_ALLOWED",
+                                `You do not have permission to edit product prices for "${product?.productName || item.itemName || "Item"}"`
+                            );
+                        }
+                    }
+
+                    const finalPrice = hasSubmittedPrice
+                        ? ((isDraftOrder && canEditOrderPrice) ? submittedPrice : baselinePrice)
+                        : baselinePrice;
+
+                    if (wantsPermanentUpdate && isDraftOrder && canEditOrderPrice && item.productId) {
+                        permanentPriceUpdates.push({
+                            productId: item.productId,
+                            price: finalPrice,
+                            orderNumber: resolvedOrderNumber,
+                        });
+                    }
+
+                    delete item.priceUpdateMode;
+                    delete item.priceEdited;
+
+                    nextItems.push({
+                        ...item,
                         itemName: item.itemName || product?.productName || "",
                         category: (item.category || product?.category || "").toUpperCase(),
-                        price:    item.price    ?? product?.price   ?? 0,
-                        mrp:      item.mrp      ?? product?.mrp     ?? 0,
-                        gst:      item.gst      ?? product?.gst     ?? 0,
-                        hsnSac:   item.hsnSac   || product?.hsnSac  || "",
-                        qty:      Number(item.qty || 0),
-                    };
-                });
+                        price: finalPrice,
+                        sellingPrice: finalPrice,
+                        mrp: item.mrp ?? product?.mrp ?? 0,
+                        gst: item.gst ?? product?.gst ?? 0,
+                        hsnSac: item.hsnSac || product?.hsnSac || "",
+                        qty: Number(item.qty || 0),
+                    });
+                }
 
-                return {
-                    orderNumber: existing?.orderNumber || incomingOrder.orderNumber || generateOrderNumber(),
-                    items,
-                    cgst:        incomingOrder.cgst !== undefined ? String(incomingOrder.cgst) : (existing?.cgst || "0"),
-                    sgst:        incomingOrder.sgst !== undefined ? String(incomingOrder.sgst) : (existing?.sgst || "0"),
-                    status:      submitNow ? "Submitted" : "Draft",
-                    remarks:     incomingOrder.remarks || existing?.remarks || "",
-                };
-            });
+                nextOrders.push({
+                    orderNumber: resolvedOrderNumber,
+                    items: nextItems,
+                    cgst: incomingOrder.cgst !== undefined ? String(incomingOrder.cgst) : (existing?.cgst || "0"),
+                    sgst: incomingOrder.sgst !== undefined ? String(incomingOrder.sgst) : (existing?.sgst || "0"),
+                    status: submitNow ? "Submitted" : "Draft",
+                    remarks: incomingOrder.remarks || existing?.remarks || "",
+                });
+            }
+
+            bulkOrder.orders = nextOrders;
         } else if (submitNow) {
             for (const order of bulkOrder.orders) {
                 order.status = "Submitted";
@@ -1476,6 +1605,15 @@ export const updateBulkDraftOrder = async (req, res) => {
         }
 
         await bulkOrder.save();
+
+        if (permanentPriceUpdates.length > 0) {
+            await upsertCustomerProductPrices({
+                tenantId: req.user.tenantId,
+                customerId: bulkOrder.customer.customerId,
+                updates: permanentPriceUpdates,
+                user: req.user,
+            }).catch(err => console.error("Customer product price upsert error (draft):", err.message));
+        }
 
         invalidatePDFs(id, req.user.tenantId).catch(err => console.error("PDF invalidation error:", err.message));
 

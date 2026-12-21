@@ -17,6 +17,7 @@ import {
   getProductNamesService,
 } from "../../services/order/order.service.js";
 import { sendSuccessResponse, sendErrorResponse } from "../../../Utils/response/responseHandler.js";
+import { getCustomerPriceMap } from "../../services/order/orderPricing.service.js";
 
 function handleError(res, err) {
   console.error("[Order]", err?.message || err);
@@ -228,9 +229,37 @@ export const getProductNames = async (req, res) => {
       search: req.query.search,
       limit: req.query.limit,
       page: req.query.page,
+      customerId: req.query.customerId,
       tenantId: req.user.tenantId,
     });
     return sendSuccessResponse(res, 200, data, "Product names retrieved successfully");
+  } catch (err) {
+    return handleError(res, err);
+  }
+};
+
+export const lookupCustomerPrices = async (req, res) => {
+  try {
+    const { customerId, productIds } = req.body || {};
+    if (!customerId) {
+      return sendErrorResponse(res, 400, "VALIDATION_ERROR", "customerId is required");
+    }
+    if (!Array.isArray(productIds) || productIds.length === 0) {
+      return sendSuccessResponse(res, 200, { prices: {} }, "No product IDs supplied");
+    }
+
+    const priceMap = await getCustomerPriceMap({
+      tenantId: req.user.tenantId,
+      customerId,
+      productIds,
+    });
+
+    const prices = {};
+    for (const [productId, entry] of priceMap.entries()) {
+      prices[productId] = entry;
+    }
+
+    return sendSuccessResponse(res, 200, { prices }, "Customer prices retrieved successfully");
   } catch (err) {
     return handleError(res, err);
   }

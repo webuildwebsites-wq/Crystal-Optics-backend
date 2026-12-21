@@ -1,5 +1,5 @@
 import express from "express";
-import { getOrder, listOrders, cancelOrder, deleteOrder, suggestionsOrders, getRxOrders, getDraftOrders, getTintOptions, getFrameTypes, getProductBrands, getProductCategories, getProductTreatments, getProductIndexes, getProductTypes, getProductCoatings, getProductNames } from "../../core/controllers/order/order.controller.js";
+import { getOrder, listOrders, cancelOrder, deleteOrder, suggestionsOrders, getRxOrders, getDraftOrders, getTintOptions, getFrameTypes, getProductBrands, getProductCategories, getProductTreatments, getProductIndexes, getProductTypes, getProductCoatings, getProductNames, lookupCustomerPrices } from "../../core/controllers/order/order.controller.js";
 import { ProtectUser } from "../../middlewares/Auth/AdminMiddleware/adminMiddleware.js";
 import { createBulkOrder, getBulkOrderChallan, getBulkOrderInvoice, updateOrderStatus, updateBulkDraftOrder, getPublicOrderStatus, updateOrderTracking } from "../../core/controllers/order/bulkorder/bulkorder.js";
 import { checkPageAccess, checkPermission } from "../../middlewares/Auth/AdminMiddleware/rbac.middleware.js";
@@ -19,6 +19,7 @@ orderRouter.get("/product-fields/index", getProductIndexes);
 orderRouter.get("/product-fields/productType", getProductTypes);
 orderRouter.get("/product-fields/coating", getProductCoatings);
 orderRouter.get("/product-names", getProductNames);
+orderRouter.post("/customer-prices/lookup", lookupCustomerPrices);
 
 orderRouter.post("/create-bulk-orders", checkPermission("ADD_ORDER"), createBulkOrder);
 orderRouter.get("/bulk-orders/:orderId/challan", checkPageAccess("ALL_ORDERS"), getBulkOrderChallan);

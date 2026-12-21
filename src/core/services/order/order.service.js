@@ -8,6 +8,7 @@ import ProductType from "../../../models/order/ProductType.js";
 import DigiProduct from "../../../models/Product/Product.model.js";
 import BulkOrder from "../../../models/order/BulkOrder.js";
 import { invalidatePDFs } from "../pdfStorageService.js";
+import { getCustomerPriceMap } from "./orderPricing.service.js";
 
 
 export async function generateOrderNumber() {
@@ -610,7 +611,7 @@ export async function getProductCoatingsService({ brand, category, tenantId } = 
   ]);
 }
 
-export async function getProductNamesService({ brand, category, search = "", limit = 100, page = 1, tenantId } = {}) {
+export async function getProductNamesService({ brand, category, search = "", limit = 100, page = 1, tenantId, customerId } = {}) {
   const filter = { productName: { $nin: [null, ""] } };
   if (tenantId) filter.tenantId = tenantId;
   if (brand?.trim()) filter.brand = { $regex: `^${brand.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, $options: "i" };
@@ -657,12 +658,30 @@ export async function getProductNamesService({ brand, category, search = "", lim
     price: 1, sellingPrice: 1, buyingPrice: 1, mrp: 1, gst: 1, qty: 1, createdAt: 1, updatedAt: 1, __v: 1,
   }).sort({ productName: 1 }).skip(skip).limit(parseInt(limit)).lean();
 
-  const data = rawData.map(item => ({
-    ...item,
-    sellingPrice: item.sellingPrice != null && Number(item.sellingPrice) > 0 ? item.sellingPrice : item.price,
-    buyingPrice: item.buyingPrice != null ? item.buyingPrice : item.price,
-    price: item.sellingPrice != null && Number(item.sellingPrice) > 0 ? item.sellingPrice : item.price,
-  }));
+  // Single batched query for customer-specific prices (no N+1)
+  const customerPriceMap = customerId && rawData.length > 0
+    ? await getCustomerPriceMap({
+        tenantId,
+        customerId,
+        productIds: rawData.map(item => item._id),
+      })
+    : new Map();
+
+  const data = rawData.map(item => {
+    const defaultPrice = item.sellingPrice != null && Number(item.sellingPrice) > 0 ? Number(item.sellingPrice) : Number(item.price || 0);
+    const custom = customerPriceMap.get(item._id.toString());
+    const effectivePrice = custom !== undefined ? custom.price : defaultPrice;
+
+    return {
+      ...item,
+      defaultPrice,
+      isCustomerPrice: custom !== undefined,
+      customerPriceUpdatedAt: custom?.updatedAt || null,
+      sellingPrice: effectivePrice,
+      buyingPrice: item.buyingPrice != null ? item.buyingPrice : item.price,
+      price: effectivePrice,
+    };
+  });
 
   return {
     data,
