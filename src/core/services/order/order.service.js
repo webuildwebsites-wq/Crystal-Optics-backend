@@ -426,10 +426,10 @@ export async function updateDraftOrderService(orderId, data, tenantId) {
     const tint = (data.tint || order.tint)?.name;
     const index = data.index ?? order.index;
 
-    if (!coating) submitMissing.push("coating");
-    if (index == null) submitMissing.push("index");
-    if (!tint) submitMissing.push("tint");
-    if (!treatment) submitMissing.push("treatment");
+    // if (!coating) submitMissing.push("coating");
+    // if (index == null) submitMissing.push("index");
+    // if (!tint) submitMissing.push("tint");
+    // if (!treatment) submitMissing.push("treatment");
 
     if (submitMissing.length) {
       throw { statusCode: 400, code: "MISSING_FIELDS", message: `Missing required fields for submission: ${submitMissing.join(", ")}` };
