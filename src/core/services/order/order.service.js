@@ -492,7 +492,7 @@ export async function updateDraftOrderService(orderId, data, tenantId) {
   }
 
   const UPDATABLE = [
-    "lab", "orderReference", "consumerCardName", "opticianName",
+    "orderReference", "consumerCardName", "opticianName",
     "powerType", "productMode", "hasPrism", "powers", "prisms",
     "brand", "category", "index", "productName", "coating", "treatment",
     "tint", "tintDetails", "remarks", "mirror", "resolved", "suppliers",

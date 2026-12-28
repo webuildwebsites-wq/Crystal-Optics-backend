@@ -219,15 +219,6 @@ const customerSchema = new mongoose.Schema(
         ref: 'Plant',
       }
     },
-    lab: {
-      name: {
-        type: String,
-      },
-      refId: {
-        type: mongoose.Schema.Types.ObjectId,
-        ref: 'Lab'
-      }
-    },
     fittingCenter: {
       name: {
         type: String,

@@ -240,7 +240,6 @@ const createRxVendorPurchaseOrders = async ({ bulkOrder, tenantId, createdBy }) 
                     qcStatus:     "PENDING",
                     rx: {
                         vendor:     item.rx.vendor,
-                        lab:        item.rx.lab,
                         coating:    item.rx.coating,
                         treatment:  item.rx.treatment,
                         tint:       item.rx.tint,
@@ -1131,7 +1130,6 @@ export const createBulkOrder = async (req, res) => {
                 if (item.orderType === "RX" && item.rx) {
                     const cleanId = (id) => (id && mongoose.Types.ObjectId.isValid(id) ? id : undefined);
                     if (item.rx.vendor) item.rx.vendor.id   = cleanId(item.rx.vendor.id);
-                    if (item.rx.lab)    item.rx.lab.id      = cleanId(item.rx.lab.id);
                     if (item.rx.coating)   item.rx.coating.id   = cleanId(item.rx.coating.id);
                     if (item.rx.treatment) item.rx.treatment.id = cleanId(item.rx.treatment.id);
                     if (item.rx.tint)      item.rx.tint.id      = cleanId(item.rx.tint.id);

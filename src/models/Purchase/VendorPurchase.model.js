@@ -63,7 +63,6 @@ const purchaseItemSchema = new mongoose.Schema(
         },
         rx: {
             vendor:     { id: String, name: String },
-            lab:        { id: String, name: String },
             brand:      { id: String, name: String },
             category:   { id: String, name: String },
             productName:{ id: String, name: String },

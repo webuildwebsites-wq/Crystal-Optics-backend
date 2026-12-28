@@ -4,7 +4,7 @@ const systemConfigSchema = new mongoose.Schema({
   configType: {
     type: String,
     required: true,
-    enum: ['EmployeeType', 'Lab', 'Region'],
+    enum: ['EmployeeType', 'Region'],
     unique: true 
   },
   values: [{

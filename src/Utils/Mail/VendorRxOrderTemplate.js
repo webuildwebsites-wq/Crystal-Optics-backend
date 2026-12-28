@@ -81,11 +81,6 @@ const VendorRxOrderTemplate = ({ vendorName, orderNumber, orderDate, customer, s
           <b>Fitting:</b> ${fmt(rx.fitting?.name || rx.fitting)}
         </div>` : ""}
 
-        ${rx.lab?.name ? `
-        <div style="margin-bottom:8px;">
-          <b>Lab:</b> ${fmt(rx.lab.name)}
-        </div>` : ""}
-
         ${rx.brand?.name ? `
         <div style="margin-bottom:8px;">
           <b>Brand:</b> ${fmt(rx.brand.name)}

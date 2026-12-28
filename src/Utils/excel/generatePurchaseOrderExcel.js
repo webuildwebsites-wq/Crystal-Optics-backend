@@ -63,7 +63,6 @@ export const generatePurchaseOrderExcel = (vendorPurchase) => {
                 "Tint":               isRx ? (rx.tint?.name      || "") : (item.tint       || ""),
                 "Tint Value":         rx.tintValue   ?? "",
                 "Treatment":          rx.treatment?.name || "",
-                "Lab":                rx.lab?.name       || "",
 
                 "SPH (R)":            rPower.sph  ?? (item.sph  ?? ""),
                 "CYL (R)":            rPower.cyl  ?? (item.cyl  ?? ""),

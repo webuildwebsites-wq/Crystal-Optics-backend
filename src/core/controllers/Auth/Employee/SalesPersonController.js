@@ -27,7 +27,7 @@ export const getAllSalesPersons = async (req, res) => {
     const [salesPersons, total] = await Promise.all([
       employeeSchema
         .find(filter)
-        .select('username employeeName email phone Department EmployeeType zone lab isActive subRoles')
+        .select('username employeeName email phone Department EmployeeType zone isActive subRoles')
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(parseInt(limit))
@@ -58,7 +58,7 @@ export const getSalesPersonById = async (req, res) => {
         'Department.name': 'SALES',
         EmployeeType: { $in: ['EMPLOYEE', 'SUPERVISOR'] },
         tenantId: req.user.tenantId,
-      }).select('username employeeName email phone Department EmployeeType zone lab isActive profile');
+      }).select('username employeeName email phone Department EmployeeType zone isActive profile');
 
     if (!salesPerson) {
       return sendErrorResponse(res, 404, "NOT_FOUND", "Sales person not found");

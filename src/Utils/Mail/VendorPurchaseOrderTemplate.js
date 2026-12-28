@@ -47,7 +47,6 @@ const VendorPurchaseOrderTemplate = ({ vendorName, purchaseOrderId, orderDate, o
         ${rx.coating?.name  ? `<div style="font-size:12px;margin:3px 0;"><b>Coating:</b> ${rx.coating.name}</div>`   : ""}
         ${rx.treatment?.name? `<div style="font-size:12px;margin:3px 0;"><b>Treatment:</b> ${rx.treatment.name}</div>`: ""}
         ${rx.tint?.name     ? `<div style="font-size:12px;margin:3px 0;"><b>Tint:</b> ${rx.tint.name}${rx.tintValue ? ` (${rx.tintValue})` : ""}</div>` : ""}
-        ${rx.lab?.name      ? `<div style="font-size:12px;margin:3px 0;"><b>Lab:</b> ${rx.lab.name}</div>`           : ""}
         ${rx.brand?.name    ? `<div style="font-size:12px;margin:3px 0;"><b>Brand:</b> ${rx.brand.name}</div>`       : ""}
         ${rx.remarks        ? `<div style="font-size:12px;margin:3px 0;"><b>Remarks:</b> ${rx.remarks}</div>`        : ""}
         ${(rx.prisms && rx.prisms.length) ? `<div style="font-size:12px;margin:3px 0;"><b>Prism:</b> ${rx.prisms.map(p => `${p.side}: ${p.prism} ${p.base}`).join(" | ")}</div>` : ""}

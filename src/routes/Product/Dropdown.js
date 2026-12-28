@@ -5,7 +5,6 @@ import {
   createBusinessType, getAllBusinessTypes, getBusinessTypeById, updateBusinessType, deleteBusinessType,
   createGSTType, getAllGSTTypes, getGSTTypeById, updateGSTType, deleteGSTType,
   createPlant, getAllPlants, getPlantById, updatePlant, deletePlant,
-  createLab, getAllLabs, getLabById, updateLab, deleteLab,
   createFittingCenter, getAllFittingCenters, getFittingCenterById, updateFittingCenter, deleteFittingCenter,
   createCreditDay, getAllCreditDays, getCreditDayById, updateCreditDay, deleteCreditDay,
   createCourierName, getAllCourierNames, getCourierNameById, updateCourierName, deleteCourierName,
@@ -84,13 +83,6 @@ dropdownRouter.get('/plants', getAllPlants);
 dropdownRouter.get('/plants/:id', getPlantById);
 dropdownRouter.put('/plants/:id', updatePlant);
 dropdownRouter.delete('/plants/:id', deletePlant);
-
-// Lab Routes
-dropdownRouter.post('/labs', createLab);
-dropdownRouter.get('/labs', getAllLabs);
-dropdownRouter.get('/labs/:id', getLabById);
-dropdownRouter.put('/labs/:id', updateLab);
-dropdownRouter.delete('/labs/:id', deleteLab);
 
 // Fitting Center Routes
 dropdownRouter.post('/fitting-centers', createFittingCenter);

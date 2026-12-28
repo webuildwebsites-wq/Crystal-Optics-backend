@@ -3,7 +3,6 @@ import Category from "../../../models/Product/Category.js";
 import BusinessType from "../../../models/Product/BusinessType.js";
 import GSTType from "../../../models/Product/GSTType.js";
 import Plant from "../../../models/Product/Plant.js";
-import Lab from "../../../models/Product/Lab.js";
 import FittingCenter from "../../../models/Product/FittingCenter.js";
 import CreditDay from "../../../models/Product/CreditDay.js";
 import CourierName from "../../../models/Product/CourierName.js";
@@ -323,13 +322,6 @@ export const getAllPlants = getAllGenericItems(Plant, "Plant");
 export const getPlantById = getGenericItemById(Plant, "Plant");
 export const updatePlant = updateGenericItem(Plant, "Plant");
 export const deletePlant = deleteGenericItem(Plant, "Plant");
-
-// Lab
-export const createLab = createGenericItem(Lab, "Lab");
-export const getAllLabs = getAllGenericItems(Lab, "Lab");
-export const getLabById = getGenericItemById(Lab, "Lab");
-export const updateLab = updateGenericItem(Lab, "Lab");
-export const deleteLab = deleteGenericItem(Lab, "Lab");
 
 // Fitting Center
 export const createFittingCenter = createGenericItem(FittingCenter, "Fitting center");

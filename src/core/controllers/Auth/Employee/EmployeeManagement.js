@@ -74,7 +74,7 @@ const removeHierarchicalRelationships = async (employeeId, oldSupervisorId, oldT
 export const createEmployee = async (req, res) => {
   try {
     const { employeeType, username, employeeName, email, password, phone, address, department, departmentRefId, country,
-      pincode, expiry, zone, zoneRefId, aadharCard, panCard, lab, labRefId, subRoles, aadharCardImg, panCardImg, draftEmployeeId, employeeProfileImg,
+      pincode, expiry, zone, zoneRefId, aadharCard, panCard, subRoles, aadharCardImg, panCardImg, draftEmployeeId, employeeProfileImg,
       pageAccess, accessPermissions } = req.body;
 
     let assignedSupervisor = null;
@@ -101,10 +101,6 @@ export const createEmployee = async (req, res) => {
     if (zoneRefId && !mongoose.Types.ObjectId.isValid(zoneRefId)) {
       return sendErrorResponse(res, 400, 'INVALID_ID', 'Invalid zone ID format');
     }
-
-    // if (labRefId && !mongoose.Types.ObjectId.isValid(labRefId)) {
-    //   return sendErrorResponse(res, 400, 'INVALID_ID', 'Invalid lab ID format');
-    // }
 
     if (subRoles && Array.isArray(subRoles)) {
       for (const subRole of subRoles) {
@@ -255,26 +251,6 @@ export const createEmployee = async (req, res) => {
       }
     }
 
-    // if (lab && labRefId) {
-    //   const labDoc = await SpecificLab.findById(labRefId);
-    //   if (!labDoc) {
-    //     return sendErrorResponse(
-    //       res,
-    //       404,
-    //       'INVALID_REF_ID',
-    //       `Lab with refId ${labRefId} does not exist`
-    //     );
-    //   }
-    //   if (labDoc.name !== lab) {
-    //     return sendErrorResponse(
-    //       res,
-    //       400,
-    //       'NAME_MISMATCH',
-    //       `Incorrect lab name for refId ${labRefId}. Expected: ${labDoc.name}, Received: ${lab}`
-    //     );
-    //   }
-    // }
-
     let assignedTeamLead = null;
 
     if (employeeType.toUpperCase() === 'EMPLOYEE') {
@@ -405,13 +381,6 @@ export const createEmployee = async (req, res) => {
       userData.subRoles = subRoles || [];
     }
 
-    // if (lab && labRefId) {
-    //   userData.lab = {
-    //     name: lab.toUpperCase(),
-    //     refId: labRefId
-    //   };
-    // }
-
     if (zone && zoneRefId) {
       userData.zone = {
         name: zone.toUpperCase(),
@@ -503,7 +472,7 @@ export const createEmployee = async (req, res) => {
 export const createDraftEmployee = async (req, res) => {
   try {
     const { employeeType, username, employeeName, email, password, phone, address, department, departmentRefId, country,
-      pincode, expiry, zone, zoneRefId, aadharCard, panCard, lab, labRefId, subRoles, aadharCardImg, panCardImg, employeeProfileImg } = req.body;
+      pincode, expiry, zone, zoneRefId, aadharCard, panCard, subRoles, aadharCardImg, panCardImg, employeeProfileImg } = req.body;
 
     let assignedSupervisor = null;
 
@@ -514,10 +483,6 @@ export const createDraftEmployee = async (req, res) => {
     if (zoneRefId && !mongoose.Types.ObjectId.isValid(zoneRefId)) {
       return sendErrorResponse(res, 400, 'INVALID_ID', 'Invalid zone ID format');
     }
-
-    // if (labRefId && !mongoose.Types.ObjectId.isValid(labRefId)) {
-    //   return sendErrorResponse(res, 400, 'INVALID_ID', 'Invalid lab ID format');
-    // }
 
     if (subRoles && Array.isArray(subRoles)) {
       for (const subRole of subRoles) {
@@ -662,13 +627,6 @@ export const createDraftEmployee = async (req, res) => {
     } else {
       userData.subRoles = subRoles || [];
     }
-
-    // if (lab && labRefId) {
-    //   userData.lab = {
-    //     name: lab.toUpperCase(),
-    //     refId: labRefId
-    //   };
-    // }
 
     if (zone && zoneRefId) {
       userData.zone = {
@@ -1126,7 +1084,6 @@ export const getAllDraftEmployee = async (req, res) => {
     const {
       department,
       type,
-      labs,
       status = "active",
       fromDate,
       toDate
@@ -1141,10 +1098,6 @@ export const getAllDraftEmployee = async (req, res) => {
 
     if (type) {
       query.EmployeeType = type.toUpperCase();
-    }
-
-    if (labs) {
-      query['lab.name'] = labs.toUpperCase();
     }
 
     // validate and apply draft date filters

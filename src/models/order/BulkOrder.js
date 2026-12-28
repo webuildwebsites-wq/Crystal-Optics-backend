@@ -138,11 +138,6 @@ const BulkOrderItemSchema = new mongoose.Schema(
                 name: String,
             },
 
-            lab: {
-                id: { type: mongoose.Schema.Types.ObjectId, ref: "ProductLab" },
-                name: String,
-            },
-
             orderReference: String,
             consumerCardName: String,
             opticianName: String,
