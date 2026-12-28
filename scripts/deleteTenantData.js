@@ -12,14 +12,15 @@ dotenv.config({ path: path.resolve(__dirname, "../.env") });
 // =============================================================================
 const TENANT_ID = "TEN-CRYSTA-UGQJH"; // Example: CRYSTAL OPTICS
 
-// SAFETY SWITCHES:
-// 1. DRY_RUN = true  → Sirf count dikhayega, kuch delete NAHI hoga.
-//    Actually delete karne ke liye DRY_RUN = false karein OR CLI me --confirm pass karein.
+// SAFETY SWITCH:
+// DRY_RUN = true  → Sirf count dikhayega, kuch delete NAHI hoga.
+// Actually delete karne ke liye CLI me --confirm pass karein (ya DRY_RUN = false karein).
 const DRY_RUN = true;
 
-// 2. DELETE_TENANT_RECORD = false → Wholesaler ka workspace/Tenant document safe rahega.
-//    true (ya CLI --delete-tenant) → Tenant workspace document bhi delete ho jayega.
-const DELETE_TENANT_RECORD = false;
+// GUARANTEED PROTECTED (kabhi delete NAHI honge):
+//   - Tenant workspace document
+//   - PLATFORM_OWNER accounts
+//   - SUPERADMIN accounts & workspace owner email (email + password untouched)
 // =============================================================================
 
 // Import all tenant-scoped & related models
@@ -72,14 +73,12 @@ import Payment from "../src/models/Accounting/Payment.model.js";
 
 const args = process.argv.slice(2);
 const cliConfirm = args.includes("--confirm");
-const cliDeleteTenant = args.includes("--delete-tenant");
 const cliTenantArg = args.find((a) => a.startsWith("--tenant="));
 
 const targetTenantId = (cliTenantArg ? cliTenantArg.split("=")[1] : TENANT_ID || "")
   .trim()
   .toUpperCase();
 const isDryRun = cliConfirm ? false : DRY_RUN;
-const shouldDeleteTenantRecord = cliDeleteTenant || DELETE_TENANT_RECORD;
 
 const run = async () => {
   if (!targetTenantId || targetTenantId.length < 4) {
@@ -100,7 +99,8 @@ const run = async () => {
   console.log("==========================================================");
   console.log(`TARGET TENANT ID : ${targetTenantId}`);
   console.log(`MODE             : ${isDryRun ? "DRY RUN (NO DATA WILL BE DELETED)" : "LIVE DELETE"}`);
-  console.log(`DELETE TENANT DOC: ${shouldDeleteTenantRecord ? "YES" : "NO"}`);
+  console.log("TENANT WORKSPACE : PROTECTED (NEVER DELETED)");
+  console.log("SUPERADMIN/OWNER : PROTECTED (NEVER DELETED)");
   if (tenant) {
     console.log(`STORE NAME       : ${tenant.storeInformation?.storeName || "N/A"}`);
     console.log(`OWNER            : ${tenant.owner?.ownerName || "N/A"} (${tenant.owner?.email || "N/A"})`);
@@ -122,20 +122,46 @@ const run = async () => {
   }
   console.log("==========================================================\n");
 
+  // Build strict filter to PROTECT workspace owner + all SUPERADMIN & PLATFORM_OWNER accounts
+  const ownerEmail = (tenant?.owner?.email || "").trim().toLowerCase();
+  const protectedEmployeeOr = [
+    { EmployeeType: { $in: ["PLATFORM_OWNER", "SUPERADMIN"] } },
+    ...(ownerEmail ? [{ email: ownerEmail }] : []),
+  ];
+
+  const preservedEmployees = await Employee.find({
+    tenantId: targetTenantId,
+    $or: protectedEmployeeOr,
+  })
+    .select("_id employeeName email username EmployeeType")
+    .lean();
+
+  const preservedEmployeeIds = preservedEmployees.map((e) => e._id);
+  const deletableEmployeeFilter = {
+    tenantId: targetTenantId,
+    EmployeeType: { $nin: ["PLATFORM_OWNER", "SUPERADMIN"] },
+    ...(ownerEmail ? { email: { $ne: ownerEmail } } : {}),
+  };
+
+  console.log("PROTECTED ACCOUNTS (WILL NOT BE DELETED):");
+  if (preservedEmployees.length > 0) {
+    for (const emp of preservedEmployees) {
+      console.log(`  ✓ ${emp.employeeName} | ${emp.email} | ${emp.EmployeeType}`);
+    }
+  } else {
+    console.log("  (No SUPERADMIN / Owner employee found in DB for this tenant)");
+  }
+  console.log("");
+
   // Collect tenant-owned parent IDs BEFORE deletion for indirect FK-linked collections
-  const [customers, employees, vendorOrders] = await Promise.all([
+  const [customers, allTenantEmployees, vendorOrders] = await Promise.all([
     Customer.find({ tenantId: targetTenantId }).select("_id").lean(),
-    Employee.find({
-      tenantId: targetTenantId,
-      EmployeeType: { $ne: "PLATFORM_OWNER" },
-    })
-      .select("_id")
-      .lean(),
+    Employee.find({ tenantId: targetTenantId }).select("_id").lean(),
     VendorOrder.find({ tenantId: targetTenantId }).select("_id").lean(),
   ]);
 
   const customerIds = customers.map((c) => c._id);
-  const employeeIds = employees.map((e) => e._id);
+  const employeeIds = allTenantEmployees.map((e) => e._id);
   const vendorOrderIds = vendorOrders.map((v) => v._id);
 
   const jobCards = customerIds.length
@@ -228,24 +254,16 @@ const run = async () => {
     { label: "SystemConfig", model: SystemConfig, filter: { tenantId: targetTenantId } },
     { label: "Settings", model: Settings, filter: { tenantId: targetTenantId } },
 
-    // Staff (NEVER delete PLATFORM_OWNER)
+    // Staff (NEVER delete PLATFORM_OWNER, SUPERADMIN, or workspace owner email/password)
     {
-      label: "Employee (excluding PLATFORM_OWNER)",
+      label: "Employee (excluding SUPERADMIN/OWNER)",
       model: Employee,
       filter: {
-        tenantId: targetTenantId,
-        EmployeeType: { $ne: "PLATFORM_OWNER" },
+        ...deletableEmployeeFilter,
+        ...(preservedEmployeeIds.length ? { _id: { $nin: preservedEmployeeIds } } : {}),
       },
     },
   ];
-
-  if (shouldDeleteTenantRecord) {
-    deletionPlan.push({
-      label: "Tenant (workspace record)",
-      model: Tenant,
-      filter: { tenantId: targetTenantId },
-    });
-  }
 
   let totalMatched = 0;
   let totalDeleted = 0;
@@ -277,8 +295,7 @@ const run = async () => {
     console.log("DRY RUN COMPLETE — Koi data delete nahi hua.");
     console.log("Actually delete karne ke liye chalayein:");
     console.log(`  node scripts/deleteTenantData.js --tenant=${targetTenantId} --confirm`);
-    console.log("Tenant workspace record bhi delete karne ke liye:");
-    console.log(`  node scripts/deleteTenantData.js --tenant=${targetTenantId} --confirm --delete-tenant`);
+    console.log("Note: Workspace (Tenant) aur SUPERADMIN / Owner login kabhi delete nahi honge.");
   } else {
     console.log(`TOTAL DOCUMENTS DELETED FOR ${targetTenantId}: ${totalDeleted}`);
     console.log("CLEANUP COMPLETE!");
