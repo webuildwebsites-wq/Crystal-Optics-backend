@@ -94,6 +94,7 @@ const launchBrowser = async () => {
     executablePath,
     headless: true,
     args,
+    timeout: 20000,
   });
 
   browser.on("disconnected", () => {
@@ -132,6 +133,7 @@ const generatePDFInternal = async (html) => {
       format:            "A4",
       printBackground:   true,
       preferCSSPageSize: true,
+      timeout:           20000,
     });
     return Buffer.from(pdf);
   } finally {
