@@ -30,3 +30,4 @@ doc.txt
 flow.txt
 newcodeflow.txt
 .kiro
+scripts/deleteTenantData.js
