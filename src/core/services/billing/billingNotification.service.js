@@ -7,6 +7,7 @@ import {
   generatedorderInvoice,
 } from "../../../Utils/templates/deliveryChallanTemplate.js";
 import { sendEmail } from "../../config/Email/emailService.js";
+import CustomerOrderInvoiceTemplate from "../../../Utils/Mail/CustomerOrderInvoiceTemplate.js";
 import {
   sendWhatsAppOTP,
   sendWhatsAppMedia,
@@ -50,9 +51,11 @@ const buildInvoiceData = (bulkOrder, customer, tenantDoc = null) => {
   const store = tenantDoc?.storeInformation || {};
   const owner = tenantDoc?.owner || {};
   const wholesalerLogo = store.storeLogo || "";
-  const wholesalerName = store.storeName || tenantDoc?.companyName || "DigiOptics Wholesale";
-  const wholesalerAddress = store.address || "WeWork Eldeco Centre, Block A, Shivalik Colony, Malviya Nagar, New Delhi, Delhi 110017";
-  const wholesalerGstin = tenantDoc?.gstNumber || process.env.COMPANY_GSTIN || "GST9876543210";
+  const wholesalerName = store.storeName || tenantDoc?.companyName || process.env.COMPANY_NAME || "DigiOptics Wholesale";
+  const wholesalerAddress = store.address || process.env.COMPANY_ADDRESS || "WeWork Eldeco Centre, Block A, Shivalik Colony, Malviya Nagar, New Delhi, Delhi 110017";
+  const wholesalerGstin = tenantDoc?.invoiceDetails?.clientGSTIN || tenantDoc?.gstNumber || process.env.COMPANY_GSTIN || "GST9876543210";
+  const wholesalerPhone = store.storeMobileNumber || owner.mobile || owner.mobileNumber || process.env.COMPANY_PHONE || "";
+  const wholesalerEmail = owner.email || process.env.COMPANY_EMAIL || "";
   const billTo = customer?.billToAddress || {};
   const shipToAddress = bulkOrder.customer.customerShipToId
     ? customer?.customerShipToDetails?.find(
@@ -64,16 +67,22 @@ const buildInvoiceData = (bulkOrder, customer, tenantDoc = null) => {
 
   const allItems = bulkOrder.orders.flatMap((order) =>
     order.items.map((item) => {
-      const price = item.price || 0;
-      const qty = item.qty || 0;
+      const price = Number(item.price || 0);
+      const qty = Number(item.qty || 0);
       const value = price * qty;
-      const discount = item.discountPercent || 0;
-      const netValue = discount ? value * (1 - discount / 100) : value;
+      const discountAmt =
+        item.discountAmount != null && Number(item.discountAmount) > 0
+          ? Number(item.discountAmount)
+          : item.discountPercent
+            ? (value * Number(item.discountPercent)) / 100
+            : 0;
+      const discountPercent = Number(item.discountPercent || 0);
+      const netValue = Math.max(0, value - discountAmt);
       return {
         orderNo: order.orderNumber || "",
         dcNo: "",
         orderDate: new Date(
-          order.createdAt || bulkOrder.createdAt,
+          order.createdAt || bulkOrder.createdAt || Date.now(),
         ).toLocaleDateString("en-IN"),
         referenceNo: item.code || "",
         materialDescription: item.itemName || "",
@@ -81,8 +90,10 @@ const buildInvoiceData = (bulkOrder, customer, tenantDoc = null) => {
         quantity: qty,
         unitRate: price,
         value,
-        discount,
+        discount: discountPercent,
+        discountAmount: discountAmt,
         netValue,
+        gstPercent: Number(item.gst || 0),
       };
     }),
   );
@@ -110,16 +121,19 @@ const buildInvoiceData = (bulkOrder, customer, tenantDoc = null) => {
 
   return {
     invoiceNo: bulkOrder.orders[0]?.orderNumber || bulkOrder._id.toString(),
-    invoiceDate: new Date(bulkOrder.createdAt).toLocaleDateString("en-IN"),
+    invoiceDate: new Date(bulkOrder.createdAt || Date.now()).toLocaleDateString("en-IN"),
     irnNo: "",
     placeOfSupply: billTo.state || "",
     company: {
-      name: "DigiOptics",
-      addressLine1: "WeWork Eldeco Centre, Block A, Shivalik Colony",
-      addressLine2: "Malviya Nagar, New Delhi, Delhi 110017",
+      name: wholesalerName,
+      logo: wholesalerLogo,
+      addressLine1: wholesalerAddress,
+      addressLine2: "",
       city: "",
-      gstin: process.env.COMPANY_GSTIN || "GST9876543210",
-      stateCode: "",
+      gstin: wholesalerGstin,
+      phone: wholesalerPhone,
+      email: wholesalerEmail,
+      stateCode: tenantDoc?.invoiceDetails?.clientStateCode || "",
     },
     billTo: {
       name: bulkOrder.customer.customerName,
@@ -208,36 +222,57 @@ const sendChallanNotification = async ({
   }
 };
 
-const sendInvoiceNotification = async ({ bulkOrder, customer }) => {
-  const invoiceData = buildInvoiceData(bulkOrder, customer);
-  const invoiceHTML = generatedorderInvoice(invoiceData);
-  const pdfBuffer = await generatePDF(invoiceHTML);
+const sendInvoiceNotification = async ({ bulkOrder, customer, tenantDoc = null }) => {
+  if (!customer?.businessEmail) {
+    console.warn(`[Billing] Customer ${customer?._id || ""} has no businessEmail — order/invoice email skipped`);
+    return;
+  }
+
+  const invoiceData = buildInvoiceData(bulkOrder, customer, tenantDoc);
   const orderNumber =
     bulkOrder.orders[0]?.orderNumber || bulkOrder._id.toString();
+  const companyName = invoiceData.company?.name || "DigiOptics Wholesale";
 
-  if (!customer.businessEmail) {
-    throw new Error(`Customer has no businessEmail — invoice cannot be sent`);
+  // Try attaching the Tax Invoice PDF; if PDF generation fails or times out,
+  // still send the full Order Details + Invoice Details email in the body.
+  let pdfBuffer = null;
+  try {
+    const invoiceHTML = generatedorderInvoice(invoiceData);
+    pdfBuffer = await generatePDF(invoiceHTML);
+  } catch (pdfErr) {
+    console.error(`[Billing] Invoice PDF generation failed for ${orderNumber} (sending HTML email without PDF):`, pdfErr.message);
   }
+
+  const emailHTML = CustomerOrderInvoiceTemplate({
+    bulkOrder,
+    customer,
+    invoiceData,
+    hasPdfAttachment: Boolean(pdfBuffer),
+  });
+
+  const attachments = pdfBuffer
+    ? [
+        {
+          name: `Invoice-${orderNumber}.pdf`,
+          content: pdfBuffer.toString("base64"),
+        },
+      ]
+    : [];
 
   const emailResult = await sendEmail({
     to: customer.businessEmail,
-    subject: `Tax Invoice — ${orderNumber}`,
-    html: `<p>Dear ${customer.ownerName || customer.shopName},</p><p>Please find your invoice attached for Order ${orderNumber}.</p>`,
-    attachments: [
-      {
-        name: `Invoice-${orderNumber}.pdf`,
-        content: pdfBuffer.toString("base64"),
-      },
-    ],
+    subject: `Order Confirmation & Invoice — ${orderNumber} | ${companyName}`,
+    html: emailHTML,
+    attachments,
   });
 
   if (!emailResult.success) {
     throw new Error(
-      `Email delivery failed for invoice to ${customer.businessEmail}`,
+      `Email delivery failed for order/invoice to ${customer.businessEmail}`,
     );
   }
 
-  if (customer.mobileNo1) {
+  if (pdfBuffer && customer.mobileNo1 && customer.billingMode === "Direct") {
     sendWhatsAppMedia({
       phone: `91${customer.mobileNo1}`,
       message: `Dear ${customer.ownerName || customer.shopName}, please find your Invoice for Order ${orderNumber} attached.`,
@@ -254,18 +289,18 @@ export const handleOrderBillingNotification = async ({
   bulkOrder,
   customer,
 }) => {
-  const billingMode = customer.billingMode;
+  const tenantId = bulkOrder?.tenantId || customer?.tenantId || null;
+  const tenantDoc = tenantId
+    ? await Tenant.findOne({ tenantId }).lean().catch(() => null)
+    : null;
 
-  if (billingMode === "Direct") {
-    await sendInvoiceNotification({ bulkOrder, customer });
-    return;
-  }
+  // Always send Order Details + Invoice Details to the customer's email on order creation
+  await sendInvoiceNotification({ bulkOrder, customer, tenantDoc });
 
-  if (billingMode === "DC") {
+  if (customer?.billingMode === "DC") {
     console.log(
-      `[Billing] DC mode — challan will be sent on billing cycle for customer: ${customer._id}`,
+      `[Billing] DC mode — order/invoice email sent; periodic challan will also be sent on billing cycle for customer: ${customer._id}`,
     );
-    return;
   }
 };
 
