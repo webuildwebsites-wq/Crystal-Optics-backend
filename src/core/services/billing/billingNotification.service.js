@@ -223,8 +223,9 @@ const sendChallanNotification = async ({
 };
 
 const sendInvoiceNotification = async ({ bulkOrder, customer, tenantDoc = null }) => {
-  if (!customer?.businessEmail) {
-    console.warn(`[Billing] Customer ${customer?._id || ""} has no businessEmail — order/invoice email skipped`);
+  const recipientEmail = (customer?.businessEmail || customer?.email || "").toString().trim();
+  if (!recipientEmail) {
+    console.warn(`[Billing] Customer ${customer?._id || ""} has no businessEmail/email — order/invoice email skipped`);
     return;
   }
 
@@ -260,7 +261,7 @@ const sendInvoiceNotification = async ({ bulkOrder, customer, tenantDoc = null }
     : [];
 
   const emailResult = await sendEmail({
-    to: customer.businessEmail,
+    to: recipientEmail,
     subject: `Order Confirmation & Invoice — ${orderNumber} | ${companyName}`,
     html: emailHTML,
     attachments,
@@ -268,7 +269,7 @@ const sendInvoiceNotification = async ({ bulkOrder, customer, tenantDoc = null }
 
   if (!emailResult.success) {
     throw new Error(
-      `Email delivery failed for order/invoice to ${customer.businessEmail}`,
+      `Email delivery failed for order/invoice to ${recipientEmail}`,
     );
   }
 

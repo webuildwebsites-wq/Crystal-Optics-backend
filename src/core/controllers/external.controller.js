@@ -1,5 +1,6 @@
 import Tenant        from "../../models/Tenant/Tenant.model.js";
 import ExternalOrder from "../../models/ExternalOrder.model.js";
+import { handleOrderBillingNotification } from "../services/billing/billingNotification.service.js";
 import Counter       from "../../models/Auth/Counter.js";
 
 class InputValidationError extends Error {
@@ -467,6 +468,50 @@ export const receiveExternalOrder = async (req, res) => {
       shippingAddress:       shippingAddress?.trim() || "",
       status:                "Submitted",
     });
+
+    if (retailerEmail) {
+      const normalizedBulkOrder = {
+        _id: order._id,
+        tenantId: order.wholesalerTenantId,
+        createdAt: order.createdAt || new Date(),
+        shippingCharges: Number(order.shippingCharges || 0),
+        otherCharges: Number(order.otherCharges || 0),
+        advanceAmount: Number(order.advanceAmount || 0),
+        customer: {
+          customerName: retailerStoreName || "Retailer",
+          customerShipToBranchName: shippingAddress || "",
+        },
+        orders: [
+          {
+            orderNumber: order.orderNumber,
+            status: order.status,
+            estimatedDeliveryDate: order.estimatedDeliveryDate,
+            cgst: order.cgst,
+            sgst: order.sgst,
+            items: (order.items || []).map((rawItem) => {
+              const it = rawItem?.toObject ? rawItem.toObject() : rawItem;
+              return {
+                ...it,
+                itemName: it.itemName || it.productName || "Product",
+                qty: Number(it.qty || it.quantity || 1),
+                price: Number(it.price || it.sellingPrice || 0),
+              };
+            }),
+          },
+        ],
+      };
+      const emailCustomer = {
+        ownerName: retailerStoreName || "Retailer",
+        shopName: retailerStoreName || "Retailer",
+        businessEmail: retailerEmail,
+        mobileNo1: retailerMobile || "",
+        billToAddress: { address: shippingAddress || "" },
+        tenantId: order.wholesalerTenantId,
+      };
+      handleOrderBillingNotification({ bulkOrder: normalizedBulkOrder, customer: emailCustomer }).catch((err) =>
+        console.error("External order billing email error:", err.message)
+      );
+    }
 
     return res.status(201).json({
       success:               true,

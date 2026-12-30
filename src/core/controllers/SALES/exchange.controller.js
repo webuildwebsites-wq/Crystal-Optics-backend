@@ -4,6 +4,7 @@ import DigiProduct from "../../../models/Product/Product.model.js";
 import Customer from "../../../models/Auth/Customer.js";
 import { uploadReturnRefundFile } from "../../../Utils/uploads/returnRefund.upload.js";
 import { sendSuccessResponse, sendErrorResponse } from "../../../Utils/response/responseHandler.js";
+import { handleOrderBillingNotification } from "../../services/billing/billingNotification.service.js";
 import BulkOrder from "../../../models/order/BulkOrder.js";
 
 const generateOrderNumber = () => `EX-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
@@ -169,6 +170,15 @@ export const createExchange = async (req, res) => {
       });
 
       newBulkOrderId = newBulkOrder._id;
+
+      if (customer || email?.trim()) {
+        const emailCustomer = customer
+          ? { ...customer, businessEmail: customer.businessEmail || email?.trim() || "" }
+          : { ownerName: name.trim(), shopName: bulkOrder.customer.customerName, businessEmail: email.trim(), tenantId: req.user.tenantId };
+        handleOrderBillingNotification({ bulkOrder: newBulkOrder, customer: emailCustomer }).catch((err) =>
+          console.error("Exchange order billing email error:", err.message)
+        );
+      }
     }
 
     const exchange = await Exchange.create({
